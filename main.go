@@ -17,16 +17,23 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/mudler/edgevpn/api"
+	reactui "github.com/mudler/edgevpn/api/react-ui"
 	"github.com/mudler/edgevpn/cmd"
 	internal "github.com/mudler/edgevpn/internal"
 )
 
 func main() {
+	ui, err := reactui.FS()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "web UI not available:", err)
+	} else {
+		api.UseUI(ui)
+	}
 
 	app := cmd.NewApp(internal.Version)
 
-	err := app.Run(os.Args)
-	if err != nil {
+	if err := app.Run(os.Args); err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}

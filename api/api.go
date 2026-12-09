@@ -428,8 +428,8 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 		return c.JSON(http.StatusOK, list)
 	})
 
-	if err := registerUI(ec); err != nil {
-		// A binary built without the React UI must still serve the API.
+	if err := registerUI(ec, currentUI()); err != nil {
+		// An unusable UI must not stop the JSON API.
 		ec.Logger.Error("web UI not available", "error", err)
 	}
 
