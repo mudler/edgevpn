@@ -24,7 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v5"
 )
 
 //go:embed react-ui/dist/*
@@ -64,7 +64,7 @@ func registerUI(ec *echo.Echo) error {
 
 	// reserved reports whether this request names the JSON API or the pprof
 	// endpoints, and so must never be answered with the index page.
-	reserved := func(c echo.Context) bool {
+	reserved := func(c *echo.Context) bool {
 		for _, base := range []string{"/api", "/debug"} {
 			if isUnder(c.Path(), base) || isUnder(c.Request().URL.Path, base) {
 				return true
@@ -73,12 +73,12 @@ func registerUI(ec *echo.Echo) error {
 		return false
 	}
 
-	serveIndex := func(c echo.Context) error {
+	serveIndex := func(c *echo.Context) error {
 		// "/app/../api/x" matches the /app/* route below yet names the API
 		// once normalised, so it arrives here and must not be answered with
 		// an HTML page where the caller is expecting JSON.
 		if reserved(c) {
-			return echo.NewHTTPError(http.StatusNotFound)
+			return echo.NewHTTPError(http.StatusNotFound, http.StatusText(http.StatusNotFound))
 		}
 		index, err := fs.ReadFile(uiFS, "index.html")
 		if err != nil {
@@ -90,17 +90,17 @@ func registerUI(ec *echo.Echo) error {
 		return c.HTMLBlob(http.StatusOK, index)
 	}
 
-	ec.GET("/", func(c echo.Context) error {
+	ec.GET("/", func(c *echo.Context) error {
 		return c.Redirect(http.StatusMovedPermanently, "/app")
 	})
 	ec.GET("/app", serveIndex)
 	ec.GET("/app/*", serveIndex)
 
-	ec.GET("/assets/*", func(c echo.Context) error {
+	ec.GET("/assets/*", func(c *echo.Context) error {
 		name := "assets/" + c.Param("*")
 		body, err := fs.ReadFile(uiFS, name)
 		if err != nil {
-			return echo.NewHTTPError(http.StatusNotFound)
+			return echo.NewHTTPError(http.StatusNotFound, http.StatusText(http.StatusNotFound))
 		}
 		c.Response().Header().Set("Cache-Control", immutableAssetCacheControl)
 		ctype := mime.TypeByExtension(filepath.Ext(name))
@@ -112,10 +112,10 @@ func registerUI(ec *echo.Echo) error {
 
 	// Anything else at the root that is not under /api or /debug — the
 	// favicon, for instance — comes straight from the bundle.
-	ec.GET("/favicon.svg", func(c echo.Context) error {
+	ec.GET("/favicon.svg", func(c *echo.Context) error {
 		body, err := fs.ReadFile(uiFS, "favicon.svg")
 		if err != nil {
-			return echo.NewHTTPError(http.StatusNotFound)
+			return echo.NewHTTPError(http.StatusNotFound, http.StatusText(http.StatusNotFound))
 		}
 		return c.Blob(http.StatusOK, "image/svg+xml", body)
 	})

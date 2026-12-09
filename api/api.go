@@ -37,7 +37,7 @@ import (
 	"github.com/miekg/dns"
 	apiTypes "github.com/mudler/edgevpn/api/types"
 
-	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v5"
 	"github.com/mudler/edgevpn/pkg/node"
 	"github.com/mudler/edgevpn/pkg/protocol"
 	"github.com/mudler/edgevpn/pkg/services"
@@ -221,6 +221,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 	ec := echo.New()
 
 	var (
+		listener       net.Listener
 		unixSocketPath string
 		ownsSocketFile bool // true iff WE created the file; false for systemd-passed FDs
 	)
@@ -245,7 +246,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 			}
 			ownsSocketFile = true
 		}
-		ec.Listener = unixListener
+		listener = unixListener
 	}
 
 	if debugMode {
@@ -253,13 +254,13 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 	}
 
 	if bwc != nil {
-		ec.GET(MetricsURL, func(c echo.Context) error {
+		ec.GET(MetricsURL, func(c *echo.Context) error {
 			return c.JSON(http.StatusOK, bwc.GetBandwidthTotals())
 		})
-		ec.GET(filepath.Join(MetricsURL, "protocol"), func(c echo.Context) error {
+		ec.GET(filepath.Join(MetricsURL, "protocol"), func(c *echo.Context) error {
 			return c.JSON(http.StatusOK, bwc.GetBandwidthByProtocol())
 		})
-		ec.GET(filepath.Join(MetricsURL, "peer"), func(c echo.Context) error {
+		ec.GET(filepath.Join(MetricsURL, "peer"), func(c *echo.Context) error {
 			// The counter keys by peer.ID, which is a *string* type holding raw
 			// multihash bytes. encoding/json resolves a map key by its String
 			// kind before consulting its TextMarshaler, so marshalling that map
@@ -274,15 +275,15 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 			}
 			return c.JSON(http.StatusOK, out)
 		})
-		ec.GET(filepath.Join(MetricsURL, "peer", ":peer"), func(c echo.Context) error {
+		ec.GET(filepath.Join(MetricsURL, "peer", ":peer"), func(c *echo.Context) error {
 			return c.JSON(http.StatusOK, bwc.GetBandwidthForPeer(peer.ID(c.Param("peer"))))
 		})
-		ec.GET(filepath.Join(MetricsURL, "protocol", ":protocol"), func(c echo.Context) error {
+		ec.GET(filepath.Join(MetricsURL, "protocol", ":protocol"), func(c *echo.Context) error {
 			return c.JSON(http.StatusOK, bwc.GetBandwidthForProtocol(p2pprotocol.ID(c.Param("protocol"))))
 		})
 	}
 	// Get data from ledger
-	ec.GET(FileURL, func(c echo.Context) error {
+	ec.GET(FileURL, func(c *echo.Context) error {
 		list := []*types.File{}
 		for _, v := range ledger.CurrentData()[protocol.FilesLedgerKey] {
 			machine := &types.File{}
@@ -293,7 +294,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 	})
 
 	if e.PeerGater() != nil {
-		ec.PUT(fmt.Sprintf("%s/:state", PeerGateURL), func(c echo.Context) error {
+		ec.PUT(fmt.Sprintf("%s/:state", PeerGateURL), func(c *echo.Context) error {
 			state := c.Param("state")
 
 			switch state {
@@ -305,12 +306,12 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 			return c.JSON(http.StatusOK, e.PeerGater().Enabled())
 		})
 
-		ec.GET(PeerGateURL, func(c echo.Context) error {
+		ec.GET(PeerGateURL, func(c *echo.Context) error {
 			return c.JSON(http.StatusOK, e.PeerGater().Enabled())
 		})
 	}
 
-	ec.GET(SummaryURL, func(c echo.Context) error {
+	ec.GET(SummaryURL, func(c *echo.Context) error {
 		files := len(ledger.CurrentData()[protocol.FilesLedgerKey])
 		machines := len(ledger.CurrentData()[protocol.MachinesLedgerKey])
 		users := len(ledger.CurrentData()[protocol.UsersLedgerKey])
@@ -337,7 +338,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 		})
 	})
 
-	ec.GET(MachineURL, func(c echo.Context) error {
+	ec.GET(MachineURL, func(c *echo.Context) error {
 		list := []*apiTypes.Machine{}
 
 		online := services.AvailableNodes(ledger, 20*time.Minute)
@@ -370,7 +371,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 		return c.JSON(http.StatusOK, list)
 	})
 
-	ec.GET(NodesURL, func(c echo.Context) error {
+	ec.GET(NodesURL, func(c *echo.Context) error {
 		list := []apiTypes.Peer{}
 		peers, err := e.MessageHub.ListPeers()
 		if err != nil {
@@ -399,7 +400,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 		return c.JSON(http.StatusOK, list)
 	})
 
-	ec.GET(PeerstoreURL, func(c echo.Context) error {
+	ec.GET(PeerstoreURL, func(c *echo.Context) error {
 		list := []apiTypes.Peer{}
 		for _, v := range e.Host().Network().Peerstore().Peers() {
 			list = append(list, apiTypes.Peer{ID: v.String()})
@@ -407,7 +408,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 		return c.JSON(http.StatusOK, list)
 	})
 
-	ec.GET(UsersURL, func(c echo.Context) error {
+	ec.GET(UsersURL, func(c *echo.Context) error {
 		user := []*types.User{}
 		for _, v := range ledger.CurrentData()[protocol.UsersLedgerKey] {
 			u := &types.User{}
@@ -417,7 +418,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 		return c.JSON(http.StatusOK, user)
 	})
 
-	ec.GET(ServiceURL, func(c echo.Context) error {
+	ec.GET(ServiceURL, func(c *echo.Context) error {
 		list := []*types.Service{}
 		for _, v := range ledger.CurrentData()[protocol.ServicesLedgerKey] {
 			srvc := &types.Service{}
@@ -429,24 +430,24 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 
 	if err := registerUI(ec); err != nil {
 		// A binary built without the React UI must still serve the API.
-		ec.Logger.Errorf("web UI not available: %v", err)
+		ec.Logger.Error("web UI not available", "error", err)
 	}
 
-	ec.GET(BlockchainURL, func(c echo.Context) error {
+	ec.GET(BlockchainURL, func(c *echo.Context) error {
 		return c.JSON(http.StatusOK, ledger.LastBlock())
 	})
 
-	ec.GET(LedgerURL, func(c echo.Context) error {
+	ec.GET(LedgerURL, func(c *echo.Context) error {
 		return c.JSON(http.StatusOK, ledger.CurrentData())
 	})
 
-	ec.GET(fmt.Sprintf("%s/:bucket/:key", LedgerURL), func(c echo.Context) error {
+	ec.GET(fmt.Sprintf("%s/:bucket/:key", LedgerURL), func(c *echo.Context) error {
 		bucket := c.Param("bucket")
 		key := c.Param("key")
 		return c.JSON(http.StatusOK, ledger.CurrentData()[bucket][key])
 	})
 
-	ec.GET(fmt.Sprintf("%s/:bucket", LedgerURL), func(c echo.Context) error {
+	ec.GET(fmt.Sprintf("%s/:bucket", LedgerURL), func(c *echo.Context) error {
 		bucket := c.Param("bucket")
 		return c.JSON(http.StatusOK, ledger.CurrentData()[bucket])
 	})
@@ -454,7 +455,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 	announcing := struct{ State string }{"Announcing"}
 
 	// Store arbitrary data
-	ec.PUT(fmt.Sprintf("%s/:bucket/:key/:value", LedgerURL), func(c echo.Context) error {
+	ec.PUT(fmt.Sprintf("%s/:bucket/:key/:value", LedgerURL), func(c *echo.Context) error {
 		bucket := c.Param("bucket")
 		key := c.Param("key")
 		value := c.Param("value")
@@ -463,7 +464,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 		return c.JSON(http.StatusOK, announcing)
 	})
 
-	ec.GET(DNSURL, func(c echo.Context) error {
+	ec.GET(DNSURL, func(c *echo.Context) error {
 		res := []apiTypes.DNS{}
 		for r, e := range ledger.CurrentData()[protocol.DNSKey] {
 			var t types.DNS
@@ -484,7 +485,7 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 	})
 
 	// Announce dns
-	ec.POST(DNSURL, func(c echo.Context) error {
+	ec.POST(DNSURL, func(c *echo.Context) error {
 		d := new(apiTypes.DNS)
 		if err := c.Bind(d); err != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -499,14 +500,14 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 	})
 
 	// Delete data from ledger
-	ec.DELETE(fmt.Sprintf("%s/:bucket", LedgerURL), func(c echo.Context) error {
+	ec.DELETE(fmt.Sprintf("%s/:bucket", LedgerURL), func(c *echo.Context) error {
 		bucket := c.Param("bucket")
 
 		ledger.AnnounceDeleteBucket(context.Background(), defaultInterval, timeout, bucket)
 		return c.JSON(http.StatusOK, announcing)
 	})
 
-	ec.DELETE(fmt.Sprintf("%s/:bucket/:key", LedgerURL), func(c echo.Context) error {
+	ec.DELETE(fmt.Sprintf("%s/:bucket/:key", LedgerURL), func(c *echo.Context) error {
 		bucket := c.Param("bucket")
 		key := c.Param("key")
 
@@ -514,20 +515,15 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 		return c.JSON(http.StatusOK, announcing)
 	})
 
-	ec.HideBanner = true
-
-	// Tie the server's lifetime to ctx so callers can stop us from
-	// the outside. Registering the watcher BEFORE ec.Start avoids
-	// the dead-goroutine pattern where Shutdown was scheduled after
-	// the blocking call.
-	go func() {
-		<-ctx.Done()
-		ct, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = ec.Shutdown(ct)
-	}()
-
-	startErr := ec.Start(l)
+	// StartConfig ties the server's lifetime to ctx: when ctx is cancelled
+	// the server shuts down, waiting up to GracefulTimeout for in-flight
+	// requests. A nil Listener makes it listen on Address.
+	startErr := echo.StartConfig{
+		Address:         l,
+		Listener:        listener,
+		HideBanner:      true,
+		GracefulTimeout: 10 * time.Second,
+	}.Start(ctx, ec)
 
 	// Remove the socket on exit only when we own the file. With
 	// systemd socket activation the .socket unit owns the path
