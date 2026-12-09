@@ -1,22 +1,79 @@
 package api
 
 import (
-	"io/fs"
+	"go/build"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/labstack/echo/v5"
 )
 
+// testAsset is a content-hashed asset name in the shape Vite emits.
+const testAsset = "index-AbC123.js"
+
+// testUI is a small stand-in for the built React bundle, so these tests do
+// not depend on running the npm build.
+func testUI() fstest.MapFS {
+	return fstest.MapFS{
+		"index.html":          {Data: []byte(`<!doctype html><script type="module" src="/assets/` + testAsset + `"></script>`)},
+		"assets/" + testAsset: {Data: []byte("console.log('ui')")},
+		"favicon.svg":         {Data: []byte("<svg/>")},
+	}
+}
+
 func newUIEcho(t *testing.T) *echo.Echo {
 	t.Helper()
 	ec := echo.New()
-	if err := registerUI(ec); err != nil {
+	if err := registerUI(ec, testUI()); err != nil {
 		t.Fatalf("registerUI: %v", err)
 	}
 	return ec
+}
+
+func TestWithoutUIThereAreNoDashboardRoutes(t *testing.T) {
+	ec := echo.New()
+	if err := registerUI(ec, nil); err != nil {
+		t.Fatalf("registerUI: %v", err)
+	}
+	for _, p := range []string{"/", "/app", "/app/nodes", "/assets/" + testAsset, "/favicon.svg"} {
+		rec := httptest.NewRecorder()
+		ec.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s without a UI got %d, want 404", p, rec.Code)
+		}
+	}
+}
+
+func TestUseUISetsTheFilesystemTheAPIServes(t *testing.T) {
+	t.Cleanup(func() { UseUI(nil) })
+	if currentUI() != nil {
+		t.Fatal("a UI is configured before UseUI was called")
+	}
+	UseUI(testUI())
+	if currentUI() == nil {
+		t.Fatal("UseUI did not make the filesystem available")
+	}
+}
+
+// TestPackageDoesNotImportTheEmbeddedUI keeps `api` importable by programs
+// that only need the JSON API. The embedded bundle lives in api/react-ui and
+// only exists after the npm build, so importing it here would stop every
+// consumer of this module from compiling.
+func TestPackageDoesNotImportTheEmbeddedUI(t *testing.T) {
+	pkg, err := build.ImportDir(".", 0)
+	if err != nil {
+		t.Fatalf("ImportDir: %v", err)
+	}
+	for _, imp := range pkg.Imports {
+		if imp == "github.com/mudler/edgevpn/api/react-ui" {
+			t.Fatalf("package api imports %s", imp)
+		}
+	}
+	if len(pkg.EmbedPatterns) != 0 {
+		t.Fatalf("package api embeds files: %v", pkg.EmbedPatterns)
+	}
 }
 
 func TestRootRedirectsToApp(t *testing.T) {
@@ -61,41 +118,15 @@ func TestMissingAssetReturns404(t *testing.T) {
 	}
 }
 
-func TestRealAssetIsImmutablyCached(t *testing.T) {
-	// Asset filenames are content-hashed by Vite and therefore unknowable
-	// at authoring time, so discover one from the embedded bundle.
-	entries, err := fs.ReadDir(reactUI, "react-ui/dist/assets")
-	if err != nil || len(entries) == 0 {
-		t.Skip("no built assets embedded; run 'make react-ui-force' first")
-	}
+func TestAssetIsImmutablyCached(t *testing.T) {
 	ec := newUIEcho(t)
 	rec := httptest.NewRecorder()
-	ec.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/"+entries[0].Name(), nil))
+	ec.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/"+testAsset, nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("asset %s got %d, want 200", entries[0].Name(), rec.Code)
+		t.Fatalf("asset %s got %d, want 200", testAsset, rec.Code)
 	}
 	if cc := rec.Header().Get("Cache-Control"); cc != immutableAssetCacheControl {
 		t.Fatalf("Cache-Control = %q, want %q", cc, immutableAssetCacheControl)
-	}
-}
-
-// TestIndexReferencesAbsoluteAssets guards the Vite `base` setting. With a
-// relative base ('./') the index emits "./assets/index-<hash>.js", which a
-// browser sitting on /app/nodes resolves to /app/assets/index-<hash>.js. That
-// path is swallowed by the /app/* SPA route and answered with index.html as
-// text/html, so the module is rejected and the page renders blank — a failure
-// invisible to every handler-level test here.
-func TestIndexReferencesAbsoluteAssets(t *testing.T) {
-	index, err := fs.ReadFile(reactUI, "react-ui/dist/index.html")
-	if err != nil {
-		t.Skip("no built index embedded; run 'make react-ui-force' first")
-	}
-	body := string(index)
-	if !strings.Contains(body, `"/assets/`) {
-		t.Fatalf("index.html has no absolute /assets/ reference:\n%s", body)
-	}
-	if strings.Contains(body, `"./assets/`) {
-		t.Fatal(`index.html uses a relative "./assets/" base; deep links will serve HTML for the JS module`)
 	}
 }
 

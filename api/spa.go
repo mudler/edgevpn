@@ -16,19 +16,39 @@
 package api
 
 import (
-	"embed"
 	"io/fs"
 	"mime"
 	"net/http"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/labstack/echo/v5"
 )
 
-//go:embed react-ui/dist/*
-var reactUI embed.FS
+// ui holds the web UI that API serves. It stays empty unless the program
+// calls UseUI, so a program that imports this package for the JSON API alone
+// neither needs nor links the UI bundle.
+var ui struct {
+	sync.RWMutex
+	fsys fs.FS
+}
+
+// UseUI sets the web UI served at /app by every later call to API. fsys is the
+// root of the built bundle, with index.html at its top level. Passing nil
+// serves the JSON API only. Call it once at start-up, before API.
+func UseUI(fsys fs.FS) {
+	ui.Lock()
+	defer ui.Unlock()
+	ui.fsys = fsys
+}
+
+func currentUI() fs.FS {
+	ui.RLock()
+	defer ui.RUnlock()
+	return ui.fsys
+}
 
 // immutableAssetCacheControl is safe because Vite emits content-hashed
 // filenames: a changed file always has a changed name.
@@ -51,15 +71,15 @@ func isUnder(p, base string) bool {
 	return p == base || strings.HasPrefix(p, base+"/")
 }
 
-// registerUI wires the embedded React application into ec.
+// registerUI wires the React application in uiFS into ec. A nil uiFS
+// registers nothing, which leaves the JSON API on its own.
 //
-// It returns an error only when the embedded filesystem is unusable. The
-// caller is expected to log and continue rather than abort — a binary
-// built without the UI must still serve the JSON API.
-func registerUI(ec *echo.Echo) error {
-	uiFS, err := fs.Sub(reactUI, "react-ui/dist")
-	if err != nil {
-		return err
+// It returns an error only when the filesystem is unusable. The caller is
+// expected to log and continue rather than abort, since the JSON API works
+// without the UI.
+func registerUI(ec *echo.Echo, uiFS fs.FS) error {
+	if uiFS == nil {
+		return nil
 	}
 
 	// reserved reports whether this request names the JSON API or the pprof

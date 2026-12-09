@@ -14,9 +14,11 @@ make build            # compiles the web interface, then the Go binary
 make react-ui-force   # force a clean rebuild of the interface
 ```
 
-`go build` on its own works only when `api/react-ui/dist` already exists — the
-interface is embedded with `//go:embed`, so a missing directory is a compile
-error. Working on the Go side only? Stub it:
+`go build` of the binary on its own works only when `api/react-ui/dist` already
+exists, because the interface is embedded with `//go:embed` in the
+`api/react-ui` package that `main.go` imports. The library packages (`api`,
+`api/client`, `cmd`, `pkg/...`) do not import it and build without `dist`.
+Working on the Go side only? Stub it:
 
 ```bash
 mkdir -p api/react-ui/dist && touch api/react-ui/dist/index.html

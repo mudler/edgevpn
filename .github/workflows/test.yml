@@ -20,6 +20,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Programs that import edgevpn as a library must compile before the
+      # npm build has produced api/react-ui/dist.
+      - name: Build the library packages without the UI
+        run: go build ./api ./api/client/... ./api/types/... ./cmd ./pkg/...
+
       - name: Build React UI
         run: make react-ui-force
 
