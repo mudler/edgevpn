@@ -16,7 +16,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: 1.26
+          go-version: 1.27.5
       # The generator imports the api package, which embeds the built React
       # UI, so `make docs-gen` builds the UI first.
       - name: Set up Node

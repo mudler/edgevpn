@@ -11,8 +11,9 @@ RUN npm ci
 COPY api/react-ui/ ./
 RUN npm run build
 
-# Use a temporary build image based on Golang 1.20-alpine
-FROM golang:1.26-alpine as builder
+# Use a temporary build image based on Golang alpine
+ARG GO_VERSION=1.27.5
+FROM golang:${GO_VERSION}-alpine as builder
 
 # Set environment variables: linker flags and disable CGO
 ENV LDFLAGS=$LDFLAGS CGO_ENABLED=0
