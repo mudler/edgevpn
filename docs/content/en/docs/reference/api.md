@@ -60,9 +60,9 @@ writes is signed as the node running it. See the
 
 ## Response format
 
-Responses are JSON encoded straight from the Go types, which carry no `json`
-struct tags. Field names are therefore **PascalCase** exactly as declared in the
-source: `PeerID`, `RateIn`, `BlockChain`, `NodeID`, and so on.
+Responses are JSON encoded straight from the Go types, which do not rename
+fields with `json` struct tags. Field names are therefore **PascalCase** exactly
+as declared in the source: `PeerID`, `RateIn`, `BlockChain`, `NodeID`, and so on.
 
 Ledger reads (`/api/ledger...`) return only the *values* of the entries. The
 signature envelope (`Owner`, `Version`, `UpdatedAt`, `Deleted`, `Sig`) is visible
@@ -102,8 +102,19 @@ Returns the domains registered in the blockchain
 #### `/api/machines`
 
 Returns the machines connected to the VPN. Each entry is the ledger `Machine`
-record plus `Connected` (a live libp2p connection exists), `OnChain` (the peer
-is on the gossip topic) and `Online` (the peer announced itself recently).
+record plus:
+
+| Field | Meaning |
+|---|---|
+| `Connected` | a live libp2p connection exists that is not limited by a relay |
+| `OnChain` | the peer is on the gossip topic |
+| `Online` | the peer announced itself in the last 20 minutes |
+| `Connection` | `direct`, or `relayed` when every open connection goes through a relay. Empty when there is no open connection |
+| `RemoteAddress` | the libp2p multiaddress of that connection, for a relayed one the address through the relay. With several connections of the same kind it is the oldest. Empty when there is none |
+| `LastSeen` | when the peer last announced itself, by its own clock. Left out when unknown |
+
+`Connected` is `false` while `Connection` is `relayed` if the relay limits the
+connection, which libp2p relays do by default.
 
 #### `/api/nodes`
 

@@ -346,8 +346,9 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 		list := []*apiTypes.Machine{}
 
 		online := services.AvailableNodes(ledger, 20*time.Minute)
+		data := ledger.CurrentData()
 
-		for _, v := range ledger.CurrentData()[protocol.MachinesLedgerKey] {
+		for _, v := range data[protocol.MachinesLedgerKey] {
 			machine := &types.Machine{}
 			v.Unmarshal(machine)
 			m := &apiTypes.Machine{Machine: *machine}
@@ -355,7 +356,9 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 			// is still listed, as a machine that is not connected.
 			if id, err := peer.Decode(machine.PeerID); err == nil {
 				m.Connected = e.Host().Network().Connectedness(id) == network.Connected
+				m.Connection, m.RemoteAddress = describeConnection(connInfos(e.Host().Network().ConnsToPeer(id)))
 			}
+			m.LastSeen = lastSeen(data[protocol.HealthCheckKey], machine.PeerID)
 			peers, err := e.MessageHub.ListPeers()
 			if err != nil {
 				return err

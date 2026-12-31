@@ -365,13 +365,47 @@ var _ = Describe("API", func() {
 			Expect(list).To(HaveLen(1))
 			Expect(list[0].Machine).To(Equal(remote))
 			Expect(list[0].Connected).To(BeTrue())
+			Expect(list[0].Connection).To(Equal("direct"))
+			remoteAddrs := []string{}
+			for _, c := range e.Host().Network().ConnsToPeer(e2.Host().ID()) {
+				remoteAddrs = append(remoteAddrs, c.RemoteMultiaddr().String())
+			}
+			Expect(remoteAddrs).To(ContainElement(list[0].RemoteAddress))
 		})
 
 		It("reports a machine without a connection as not connected", func() {
 			list := machines()
 			Expect(list).To(HaveLen(1))
 			Expect(list[0].Connected).To(BeFalse())
+			Expect(list[0].Connection).To(BeEmpty())
+			Expect(list[0].RemoteAddress).To(BeEmpty())
 		})
+
+		It("reports when a machine last checked in", func() {
+			seen := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+			addToLedger(e, protocol.HealthCheckKey, remote.PeerID, seen.Format(time.RFC3339))
+
+			list := machines()
+			Expect(list).To(HaveLen(1))
+			Expect(list[0].LastSeen).To(HaveValue(BeTemporally("==", seen)))
+		})
+
+		DescribeTable("leaves LastSeen out when it is unknown", func(healthcheck interface{}) {
+			if healthcheck != nil {
+				addToLedger(e, protocol.HealthCheckKey, remote.PeerID, healthcheck)
+			}
+
+			_, body := get("/api/machines")
+			list := []map[string]interface{}{}
+			Expect(json.Unmarshal(body, &list)).To(Succeed())
+			Expect(list).To(HaveLen(1))
+			Expect(list[0]).To(HaveKey("Connection"))
+			Expect(list[0]).ToNot(HaveKey("LastSeen"))
+		},
+			Entry("without a healthcheck", nil),
+			Entry("with a healthcheck that is not a time", "yesterday"),
+			Entry("with a healthcheck that is not a string", 42),
+		)
 
 		It("still lists a machine whose peer ID is invalid", func() {
 			addToLedger(e, protocol.MachinesLedgerKey, remote.Address, types.Machine{PeerID: "not-a-peer-id", Address: remote.Address})
