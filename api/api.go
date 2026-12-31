@@ -276,7 +276,11 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 			return c.JSON(http.StatusOK, out)
 		})
 		ec.GET(filepath.Join(MetricsURL, "peer", ":peer"), func(c *echo.Context) error {
-			return c.JSON(http.StatusOK, bwc.GetBandwidthForPeer(peer.ID(c.Param("peer"))))
+			id, err := peer.Decode(c.Param("peer"))
+			if err != nil {
+				return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+			}
+			return c.JSON(http.StatusOK, bwc.GetBandwidthForPeer(id))
 		})
 		ec.GET(filepath.Join(MetricsURL, "protocol", ":protocol"), func(c *echo.Context) error {
 			return c.JSON(http.StatusOK, bwc.GetBandwidthForProtocol(p2pprotocol.ID(c.Param("protocol"))))
@@ -347,8 +351,10 @@ func API(ctx context.Context, l string, defaultInterval, timeout time.Duration, 
 			machine := &types.Machine{}
 			v.Unmarshal(machine)
 			m := &apiTypes.Machine{Machine: *machine}
-			if e.Host().Network().Connectedness(peer.ID(machine.PeerID)) == network.Connected {
-				m.Connected = true
+			// Ledger entries come from other nodes. One with an invalid peer ID
+			// is still listed, as a machine that is not connected.
+			if id, err := peer.Decode(machine.PeerID); err == nil {
+				m.Connected = e.Host().Network().Connectedness(id) == network.Connected
 			}
 			peers, err := e.MessageHub.ListPeers()
 			if err != nil {

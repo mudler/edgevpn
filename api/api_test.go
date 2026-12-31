@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"net"
 	"net/http"
@@ -27,16 +28,81 @@ import (
 	"github.com/ipfs/go-log"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/metrics"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	p2pprotocol "github.com/libp2p/go-libp2p/core/protocol"
 	. "github.com/mudler/edgevpn/api"
 	client "github.com/mudler/edgevpn/api/client"
+	apiTypes "github.com/mudler/edgevpn/api/types"
 	"github.com/mudler/edgevpn/pkg/blockchain"
 	"github.com/mudler/edgevpn/pkg/logger"
 	"github.com/mudler/edgevpn/pkg/node"
+	"github.com/mudler/edgevpn/pkg/protocol"
+	"github.com/mudler/edgevpn/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+// startLocalNode starts a node that listens on loopback only and discovers
+// nobody, so a test decides which nodes are connected.
+func startLocalNode(ctx context.Context, token string) *node.Node {
+	GinkgoHelper()
+	n, err := node.New(
+		node.FromBase64(false, false, token, nil, nil),
+		node.WithStore(&blockchain.MemoryStore{}),
+		node.Logger(logger.New(log.LevelFatal)),
+		node.ListenAddresses("/ip4/127.0.0.1/tcp/0"),
+	)
+	Expect(err).ToNot(HaveOccurred())
+	Expect(n.Start(ctx)).To(Succeed())
+	return n
+}
+
+// addToLedger writes one entry to the ledger of n.
+func addToLedger(n *node.Node, bucket, key string, value interface{}) {
+	GinkgoHelper()
+	ledger, err := n.Ledger()
+	Expect(err).ToNot(HaveOccurred())
+	ledger.Add(bucket, map[string]interface{}{key: value})
+}
+
+// serveAPI serves the API of n on a unix socket until the test ends. The
+// returned function requests a path and gives the status code and the body.
+func serveAPI(ctx context.Context, n *node.Node, bwc metrics.Reporter) func(path string) (int, []byte) {
+	GinkgoHelper()
+	socket := filepath.Join(GinkgoT().TempDir(), "socket")
+	go func() {
+		defer GinkgoRecover()
+		Expect(API(ctx, "unix://"+socket, 10*time.Second, 20*time.Second, n, bwc, false)).To(Succeed())
+	}()
+
+	httpc := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}}
+	get := func(path string) (int, []byte, error) {
+		resp, err := httpc.Get("http://unix" + path)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		return resp.StatusCode, body, err
+	}
+	Eventually(func() error {
+		_, _, err := get("/api/summary")
+		return err
+	}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
+
+	return func(path string) (int, []byte) {
+		GinkgoHelper()
+		code, body, err := get(path)
+		Expect(err).ToNot(HaveOccurred())
+		return code, body
+	}
+}
 
 var _ = Describe("API", func() {
 
@@ -221,6 +287,99 @@ var _ = Describe("API", func() {
 			protos, err := get("/api/metrics/protocol")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(protos).To(HaveKey("/edgevpn/0.1"))
+		})
+
+		It("reports the bandwidth of a single peer by its base58 peer ID", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			priv, _, err := crypto.GenerateKeyPair(crypto.Ed25519, -1)
+			Expect(err).ToNot(HaveOccurred())
+			pid, err := peer.IDFromPrivateKey(priv)
+			Expect(err).ToNot(HaveOccurred())
+
+			bwc := metrics.NewBandwidthCounter()
+			// The counter's totals are updated by a background sweep that runs
+			// once a second, so keep sending until they show up.
+			get := serveAPI(ctx, startLocalNode(ctx, node.GenerateNewConnectionData().Base64()), bwc)
+			Eventually(func(g Gomega) {
+				bwc.LogSentMessageStream(1024, p2pprotocol.ID("/edgevpn/0.1"), pid)
+				code, body := get("/api/metrics/peer/" + pid.String())
+				g.Expect(code).To(Equal(http.StatusOK))
+				stats := metrics.Stats{}
+				g.Expect(json.Unmarshal(body, &stats)).To(Succeed())
+				g.Expect(stats.TotalOut).To(BeNumerically(">=", 1024))
+			}, 10*time.Second, 200*time.Millisecond).Should(Succeed())
+		})
+
+		It("rejects an invalid peer ID", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			get := serveAPI(ctx, startLocalNode(ctx, node.GenerateNewConnectionData().Base64()), metrics.NewBandwidthCounter())
+			code, _ := get("/api/metrics/peer/not-a-peer-id")
+			Expect(code).To(Equal(http.StatusBadRequest))
+		})
+	})
+
+	Context("Machines", func() {
+		var (
+			ctx    context.Context
+			e, e2  *node.Node
+			get    func(path string) (int, []byte)
+			remote types.Machine
+		)
+
+		BeforeEach(func() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithCancel(context.Background())
+			DeferCleanup(cancel)
+
+			token := node.GenerateNewConnectionData().Base64()
+			e, e2 = startLocalNode(ctx, token), startLocalNode(ctx, token)
+			get = serveAPI(ctx, e, nil)
+
+			remote = types.Machine{PeerID: e2.Host().ID().String(), Hostname: "second", Address: "10.1.0.2"}
+			addToLedger(e, protocol.MachinesLedgerKey, remote.Address, remote)
+		})
+
+		connect := func() {
+			GinkgoHelper()
+			Expect(e.Host().Connect(ctx, peer.AddrInfo{ID: e2.Host().ID(), Addrs: e2.Host().Addrs()})).To(Succeed())
+			Expect(e.Host().Network().Connectedness(e2.Host().ID())).To(Equal(network.Connected))
+		}
+
+		machines := func() []apiTypes.Machine {
+			GinkgoHelper()
+			code, body := get("/api/machines")
+			Expect(code).To(Equal(http.StatusOK))
+			list := []apiTypes.Machine{}
+			Expect(json.Unmarshal(body, &list)).To(Succeed())
+			return list
+		}
+
+		It("reports a machine with an open connection as connected", func() {
+			connect()
+
+			list := machines()
+			Expect(list).To(HaveLen(1))
+			Expect(list[0].Machine).To(Equal(remote))
+			Expect(list[0].Connected).To(BeTrue())
+		})
+
+		It("reports a machine without a connection as not connected", func() {
+			list := machines()
+			Expect(list).To(HaveLen(1))
+			Expect(list[0].Connected).To(BeFalse())
+		})
+
+		It("still lists a machine whose peer ID is invalid", func() {
+			addToLedger(e, protocol.MachinesLedgerKey, remote.Address, types.Machine{PeerID: "not-a-peer-id", Address: remote.Address})
+
+			list := machines()
+			Expect(list).To(HaveLen(1))
+			Expect(list[0].PeerID).To(Equal("not-a-peer-id"))
+			Expect(list[0].Connected).To(BeFalse())
 		})
 	})
 })

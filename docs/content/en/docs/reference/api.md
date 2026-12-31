@@ -184,7 +184,8 @@ Bandwidth broken down by peer ID
 
 #### `/api/metrics/peer/:peer`
 
-Bandwidth for a single peer, by peer ID
+Bandwidth for a single peer, by peer ID. Returns `400` when `:peer` is not a
+valid peer ID.
 
 ### PUT
 
