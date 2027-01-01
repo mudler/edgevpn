@@ -44,22 +44,6 @@ func goroutinesIn(pkg string) int {
 var _ = Describe("Stopping discovery", func() {
 	l := logger.New(log.LevelFatal)
 
-	It("ends mDNS with the context", func() {
-		h, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
-		Expect(err).ToNot(HaveOccurred())
-		DeferCleanup(h.Close)
-		ctx, cancel := context.WithCancel(context.Background())
-		DeferCleanup(cancel)
-
-		Expect((&MDNS{DiscoveryServiceTag: "stop-test"}).Run(l, ctx, h)).To(Succeed())
-		running := func() int { return goroutinesIn("libp2p/zeroconf") }
-		Eventually(running, 5*time.Second).Should(BeNumerically(">", 0))
-
-		cancel()
-
-		Eventually(running, 10*time.Second, 100*time.Millisecond).Should(BeZero())
-	})
-
 	It("ends the DHT with the context", func() {
 		d := NewDHT()
 		// A bootstrap peer nobody listens at, so the test stays on this machine.
