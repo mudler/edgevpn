@@ -12,5 +12,9 @@ import (
 
 func (d *MDNS) Run(l log.StandardLogger, ctx context.Context, host host.Host) error {
 	disc := mdns.NewMdnsService(host, d.DiscoveryServiceTag, &discoveryNotifee{h: host, c: l})
-	return disc.Start()
+	if err := disc.Start(); err != nil {
+		return err
+	}
+	context.AfterFunc(ctx, func() { disc.Close() })
+	return nil
 }
