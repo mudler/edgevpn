@@ -54,6 +54,12 @@ func startLocalNode(ctx context.Context, token string) *node.Node {
 		node.ListenAddresses("/ip4/127.0.0.1/tcp/0"),
 	)
 	Expect(err).ToNot(HaveOccurred())
+	// Cancelling ctx does not close the host.
+	DeferCleanup(func() {
+		if n.Host() != nil {
+			Expect(n.Host().Close()).To(Succeed())
+		}
+	})
 	Expect(n.Start(ctx)).To(Succeed())
 	return n
 }
@@ -91,10 +97,11 @@ func serveAPI(ctx context.Context, n *node.Node, bwc metrics.Reporter) func(path
 		body, err := io.ReadAll(resp.Body)
 		return resp.StatusCode, body, err
 	}
-	Eventually(func() error {
-		_, _, err := get("/api/summary")
-		return err
-	}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
+	// The API answers with an error until the node has joined its message room.
+	Eventually(func() (int, error) {
+		code, _, err := get("/api/summary")
+		return code, err
+	}, 10*time.Second, 100*time.Millisecond).Should(Equal(http.StatusOK))
 
 	return func(path string) (int, []byte) {
 		GinkgoHelper()
