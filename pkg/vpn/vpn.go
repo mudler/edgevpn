@@ -66,7 +66,11 @@ func VPNNetworkService(p ...Option) node.NetworkService {
 			}
 			ifce = created
 		}
-		defer ifce.Close()
+		// A read from the interface waits for the next packet, so the
+		// interface is closed to end readPackets when the node stops.
+		closeInterface := sync.OnceFunc(func() { ifce.Close() })
+		defer closeInterface()
+		defer context.AfterFunc(ctx, closeInterface)()
 
 		// Peers on the framed protocol get one stream each, kept open.
 		ls := newLinks(n.Host())
@@ -332,6 +336,9 @@ func readPackets(ctx context.Context, sender packetSender, c *Config, n *node.No
 			return nil
 		default:
 			frame, err := getFrame(ifce, c)
+			if ctx.Err() != nil {
+				return nil
+			}
 			if err != nil {
 				c.Logger.Errorf("could not get frame '%s'", err.Error())
 				continue

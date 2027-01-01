@@ -47,6 +47,8 @@ type Node struct {
 	host   host.Host
 	cg     *conngater.BasicConnectionGater
 	ledger *blockchain.Ledger
+	// hostClosed is closed once host is, and nil while there is no host.
+	hostClosed <-chan struct{}
 	sync.Mutex
 }
 
@@ -145,8 +147,23 @@ func (e *Node) PeerGater() Gater {
 	return e.config.PeerGater
 }
 
-// Start joins the node over the p2p network
-func (e *Node) Start(ctx context.Context) error {
+// Start joins the node over the p2p network and starts its network services.
+//
+// The node runs until ctx is cancelled, which ends its background work and
+// closes its libp2p host. When Start returns an error, or returns after ctx
+// was cancelled, the host is closed already. When ctx is cancelled later, the
+// host is closed in the background.
+func (e *Node) Start(ctx context.Context) (err error) {
+	ctx, stop := context.WithCancel(ctx)
+	defer func() {
+		if err == nil && ctx.Err() == nil {
+			return
+		}
+		stop()
+		if e.hostClosed != nil {
+			<-e.hostClosed
+		}
+	}()
 
 	ledger, err := e.Ledger()
 	if err != nil {
@@ -201,6 +218,16 @@ func (e *Node) startNetwork(ctx context.Context) error {
 		return err
 	}
 	e.host = host
+
+	closed := make(chan struct{})
+	e.hostClosed = closed
+	go func() {
+		defer close(closed)
+		<-ctx.Done()
+		if err := host.Close(); err != nil {
+			e.config.Logger.Warnf("could not close the libp2p host: %s", err)
+		}
+	}()
 
 	ledger, err := e.Ledger()
 	if err != nil {
