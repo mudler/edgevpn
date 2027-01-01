@@ -90,5 +90,10 @@ func lastSeen(healthchecks map[string]blockchain.Data, peerID string) *time.Time
 	if err != nil || t.IsZero() {
 		return nil
 	}
+	// time.Parse accepts some times that cannot be encoded as JSON, such as
+	// one with a 24 hour offset. One of those would fail the whole response.
+	if _, err := t.MarshalJSON(); err != nil {
+		return nil
+	}
 	return &t
 }

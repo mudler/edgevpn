@@ -405,6 +405,7 @@ var _ = Describe("API", func() {
 			Entry("without a healthcheck", nil),
 			Entry("with a healthcheck that is not a time", "yesterday"),
 			Entry("with a healthcheck that is not a string", 42),
+			Entry("with a healthcheck in a timezone that JSON cannot carry", "2026-01-01T12:00:00+24:00"),
 		)
 
 		It("still lists a machine whose peer ID is invalid", func() {
